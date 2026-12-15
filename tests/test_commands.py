@@ -1,4 +1,4 @@
-from freefall.commands import Command, LineParser, Rejected, parse_all, parse_line
+from glide.commands import Command, LineParser, Rejected, parse_all, parse_line
 
 
 def cmd(line, **kw):
@@ -90,3 +90,18 @@ def test_code_fences_and_flush():
     out = parse_all(text)
     assert [c.verb for c in out] == ["click", "press", "done"]
     assert [c.index for c in out] == [0, 1, 2]
+
+
+def test_glued_wait_commands_split_cleanly():
+    out = parse_all('wait 1000type "notepad"\n')
+    assert [(c.verb, c.args, c.index) for c in out] == [
+        ("wait", {"ms": 1000}, 0),
+        ("type", {"text": "notepad"}, 1),
+    ]
+
+    multi = parse_all('wait 250wait 500 click 10 20\nwait 100done "ok"')
+    assert [c.verb for c in multi] == ["wait", "wait", "click", "wait", "done"]
+    assert [c.index for c in multi] == [0, 1, 2, 3, 4]
+
+    bad = parse_all("wait 1000ms\n")
+    assert len(bad) == 1 and isinstance(bad[0], Rejected)

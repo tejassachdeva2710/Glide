@@ -5,14 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall import platforms
-from freefall.act import keys, windows
-from freefall.act.events import HeldState, plan_events
-from freefall.brain import prompt
-from freefall.capture import backends
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.safety import gate
+from glide import platforms
+from glide.act import keys, windows
+from glide.act.events import HeldState, plan_events
+from glide.brain import prompt
+from glide.capture import backends
+from glide.commands import parse_line
+from glide.decide.fake import FakeDecider
+from glide.safety import gate
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +84,47 @@ def test_windows_prompt_preserves_coordinate_space_and_pointer():
     assert "Spotlight" not in text and "cmd+" not in text and "macOS" not in text
     assert prompt.GRID_NOTE in text and prompt.POINT_PROMPT in text
 
+    assert prompt.system_prompt(platform="windows", app_client=True) == prompt.system_prompt(platform="windows")
+    guide = prompt.system_prompt(platform="windows", guide=True)
+    assert "Windows computer" in guide and "Mac" not in guide
+
+
+def test_windows_fake_default_script_and_cli_dxcam_flag(monkeypatch):
+    from glide import cli
+    from glide.providers import fake
+
+    monkeypatch.setattr(fake, "sys", SimpleNamespace(platform="win32"))
+    assert 'open "Notepad"' in fake.default_script() and "Safari" not in fake.default_script()
+    assert fake.FakeProvider().scripts == [fake.default_script()]
+
+    monkeypatch.setattr(fake, "sys", SimpleNamespace(platform="darwin"))
+    assert 'open "Safari"' in fake.default_script()
+
+    args = cli.build_parser().parse_args(["run", "--capture-backend", "dxcam"])
+    assert args.capture_backend == "dxcam"
+
+
+def test_windows_auto_capture_prefers_dxcam_and_falls_back(monkeypatch):
+    class FakeDXCAM:
+        def __init__(self, fallback=None):
+            self.fallback = fallback
+
+    class FakeMSS:
+        pass
+
+    monkeypatch.setattr(backends, "DXCAMBackend", FakeDXCAM)
+    monkeypatch.setattr(backends, "MSSBackend", FakeMSS)
+    chosen = backends.make_backend("auto")
+    assert isinstance(chosen, FakeDXCAM) and isinstance(chosen.fallback, FakeMSS)
+
+    def fail_dxcam(*_a, **_kw):
+        raise RuntimeError("no DXGI")
+
+    monkeypatch.setattr(backends, "DXCAMBackend", fail_dxcam)
+    assert isinstance(backends.make_backend("auto"), FakeMSS)
+    with pytest.raises(backends.CaptureError, match="dxcam"):
+        backends.make_backend("dxcam")
+
 
 def test_windows_capture_never_silently_ignores_exclusions():
     with pytest.raises(backends.CaptureError, match="exclude-app"):
@@ -94,10 +135,10 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
     from contextlib import nullcontext
 
     import mss
-    from freefall import cli
-    from freefall.act import backend
-    from freefall.capture import displays
-    from freefall.types import DisplayGeometry
+    from glide import cli
+    from glide.act import backend
+    from glide.capture import displays
+    from glide.types import DisplayGeometry
 
     display = DisplayGeometry(2, -1280, -80, 1280, 720, 1, False)
     regions = []
@@ -109,6 +150,7 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(displays, "list_displays", lambda: [display])
     monkeypatch.setattr(displays, "cursor_position", lambda: (-100, 100))
+    monkeypatch.setattr(backends, "DXCAMBackend", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("force mss")))
     monkeypatch.setattr(mss, "MSS", lambda: nullcontext(SimpleNamespace(grab=grab)))
     monkeypatch.setattr(backend, "live_backend", lambda: pytest.fail("unexpected live input"))
     monkeypatch.setattr(
@@ -129,7 +171,7 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
 
 
 def test_windows_cannot_disable_live_hooks(monkeypatch, capsys):
-    from freefall import cli
+    from glide import cli
 
     monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(cli, "_run_async", lambda *_: pytest.fail("unexpected live input"))
